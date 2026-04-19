@@ -40,7 +40,14 @@ import {
 } from 'react-router';
 import { useLocalStorage } from 'react-use';
 
-import { DEFAULT_SIDEBAR_SIZE, getProductName, SORT_ORDERS, type SortOrder, sortOrderName } from '~/common/constants';
+import {
+  DEFAULT_SIDEBAR_SIZE,
+  getProductName,
+  HTTP_METHODS,
+  SORT_ORDERS,
+  type SortOrder,
+  sortOrderName,
+} from '~/common/constants';
 import { type ChangeBufferEvent } from '~/common/database';
 import { generateId, isNotNullOrUndefined } from '~/common/misc';
 import type { PlatformKeyCombinations } from '~/common/settings';
@@ -112,7 +119,11 @@ import { RealtimeResponsePane } from '~/ui/components/websockets/realtime-respon
 import { WebSocketRequestPane } from '~/ui/components/websockets/websocket-request-pane';
 import { INSOMNIA_TAB_HEIGHT } from '~/ui/constant';
 import { useExecutionState } from '~/ui/hooks/use-execution-state';
-import { useFilteredRequests } from '~/ui/hooks/use-filtered-requests';
+import {
+  type FilterState,
+  type RequestMethodFilter,
+  useFilteredRequests,
+} from '~/ui/hooks/use-filtered-requests';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { useReadyState } from '~/ui/hooks/use-ready-state';
 import {
@@ -277,8 +288,30 @@ const Debug = () => {
     panel?: string;
   };
 
-  const [filter, setFilter] = useLocalStorage<string>(`${workspaceId}:collection-list-filter`);
-  const collection = useFilteredRequests(_collection, filter ?? '');
+  const [searchText, setSearchText] = useLocalStorage<string>(`${workspaceId}:collection-list-filter`, '');
+  const [methodFilter, setMethodFilter] = useLocalStorage<RequestMethodFilter>(
+    `${workspaceId}:collection-method-filter`,
+    null,
+  );
+
+  const filterState: FilterState = useMemo(
+    () => ({
+      searchText: searchText ?? '',
+      methodFilter: methodFilter ?? null,
+    }),
+    [searchText, methodFilter],
+  );
+
+  const { filtered: collection, matchedIds, ancestorIdsOfMatches } = useFilteredRequests(_collection, filterState);
+
+  useEffect(() => {
+    const hasFilter = filterState.searchText || filterState.methodFilter;
+    if (hasFilter && ancestorIdsOfMatches.size > 0) {
+      ancestorIdsOfMatches.forEach(requestGroupId => {
+        groupMetaPatcher(requestGroupId, { collapsed: false });
+      });
+    }
+  }, [filterState.searchText, filterState.methodFilter, ancestorIdsOfMatches, groupMetaPatcher]);
 
   const [grpcStates, setGrpcStates] = useState<GrpcRequestState[]>(
     grpcRequests.map(r => ({
@@ -296,6 +329,7 @@ const Debug = () => {
   const patchRequest = useRequestPatcher();
   const patchGroup = useRequestGroupPatcher();
   const patchRequestMeta = useRequestMetaPatcher();
+  const groupMetaPatcher = useRequestGroupMetaPatcher();
   useEffect(() => {
     const unsubscribe = window.main.on('db.changes', async (_, changes: ChangeBufferEvent[]) => {
       for (const change of changes) {
@@ -894,47 +928,106 @@ const Debug = () => {
             </div>
           </div>
           <div className="flex flex-1 flex-col overflow-hidden">
-            <div className="flex justify-between gap-1 p-(--padding-sm)">
-              <SearchField
-                aria-label="Request filter"
-                className="group relative flex-1"
-                value={filter ?? ''}
-                onChange={value => {
-                  setFilter(value);
+            <div className="flex flex-col gap-1 p-(--padding-sm)">
+              <div className="flex justify-between gap-1">
+                <SearchField
+                  aria-label="Request filter"
+                  className="group relative flex-1"
+                  value={searchText ?? ''}
+                  onChange={value => {
+                    setSearchText(value);
 
-                  if (value.trim() !== '') {
-                    window.main.trackSegmentEvent({
-                      event: SegmentEvent.filterCreatedRequests,
-                    });
-                  }
-                }}
-              >
-                <Input
-                  placeholder="Filter"
-                  className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) py-1 pr-7 pl-2 text-(--color-font) transition-colors focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
-                />
-                <div className="absolute top-0 right-0 flex h-full items-center px-2">
-                  <Button className="flex aspect-square w-5 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all group-data-empty:hidden hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)">
-                    <Icon icon="close" />
+                    if (value.trim() !== '') {
+                      window.main.trackSegmentEvent({
+                        event: SegmentEvent.filterCreatedRequests,
+                      });
+                    }
+                  }}
+                >
+                  <Input
+                    placeholder="Filter by name, URL, or description"
+                    className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) py-1 pr-7 pl-2 text-(--color-font) transition-colors focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
+                  />
+                  <div className="absolute top-0 right-0 flex h-full items-center px-2">
+                    <Button className="flex aspect-square w-5 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all group-data-empty:hidden hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)">
+                      <Icon icon="close" />
+                    </Button>
+                  </div>
+                </SearchField>
+              </div>
+              <div className="flex justify-between gap-1">
+                <Select
+                  aria-label="Filter by method"
+                  className="flex-1"
+                  selectedKey={methodFilter || 'all'}
+                  onSelectionChange={key => {
+                    setMethodFilter(key === 'all' ? null : (key as string));
+                  }}
+                >
+                  <Button
+                    aria-label="Select method filter"
+                    className="flex h-full w-full items-center justify-between gap-1 rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1 text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+                  >
+                    <span className="truncate">{methodFilter || 'All Methods'}</span>
+                    <Icon icon="caret-down" />
                   </Button>
-                </div>
-              </SearchField>
-              <Select
-                aria-label="Sort order"
-                className="aspect-square h-full"
-                selectedKey={sortOrder}
-                onSelectionChange={order => {
-                  if (order) {
-                    window.main.trackSegmentEvent({
-                      event: SegmentEvent.requestListSortClicked,
-                    });
-                    setSearchParams({
-                      ...Object.fromEntries(searchParams.entries()),
-                      sortOrder: order.toString(),
-                    });
-                  }
-                }}
-              >
+                  <Popover className="flex min-w-max flex-col overflow-y-hidden">
+                    <ListBox
+                      items={[
+                        { id: 'all', name: 'All Methods' },
+                        ...HTTP_METHODS.map(method => ({ id: method, name: method })),
+                      ]}
+                      className="min-w-max overflow-y-auto rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) py-2 text-sm shadow-lg select-none focus:outline-hidden"
+                    >
+                      {item => (
+                        <ListBoxItem
+                          id={item.id}
+                          key={item.id}
+                          className="flex h-(--line-height-xs) w-full items-center gap-2 bg-transparent px-(--padding-md) whitespace-nowrap text-(--color-font) transition-colors hover:bg-(--hl-sm) focus:bg-(--hl-xs) focus:outline-hidden disabled:cursor-not-allowed aria-selected:font-bold"
+                          aria-label={item.name}
+                          textValue={item.name}
+                          value={item}
+                        >
+                          {({ isSelected }) => (
+                            <Fragment>
+                              <span className={`flex w-10 shrink-0 items-center justify-center rounded-xs border border-solid border-(--hl-sm) text-[0.65rem] ${
+                                {
+                                  GET: 'bg-[rgba(var(--color-surprise-rgb),0.5)] text-(--color-font-surprise)',
+                                  POST: 'bg-[rgba(var(--color-success-rgb),0.5)] text-(--color-font-success)',
+                                  HEAD: 'bg-[rgba(var(--color-info-rgb),0.5)] text-(--color-font-info)',
+                                  OPTIONS: 'bg-[rgba(var(--color-info-rgb),0.5)] text-(--color-font-info)',
+                                  DELETE: 'bg-[rgba(var(--color-danger-rgb),0.5)] text-(--color-font-danger)',
+                                  PUT: 'bg-[rgba(var(--color-warning-rgb),0.5)] text-(--color-font-warning)',
+                                  PATCH: 'bg-[rgba(var(--color-notice-rgb),0.5)] text-(--color-font-notice)',
+                                }[item.id] || 'bg-(--hl-md) text-(--color-font)'
+                              }`}>
+                                {item.id === 'all' ? 'ALL' : item.id}
+                              </span>
+                              <span>{item.name}</span>
+                              {isSelected && <Icon icon="check" className="ml-auto text-(--color-success)" />}
+                            </Fragment>
+                          )}
+                        </ListBoxItem>
+                      )}
+                    </ListBox>
+                  </Popover>
+                </Select>
+                <Select
+                  aria-label="Sort order"
+                  className="aspect-square h-full"
+                  selectedKey={sortOrder}
+                  onSelectionChange={order => {
+                    if (order) {
+                      window.main.trackSegmentEvent({
+                        event: SegmentEvent.requestListSortClicked,
+                      });
+                      setSearchParams({
+                        ...Object.fromEntries(searchParams.entries()),
+                        sortOrder: order.toString(),
+                      });
+                    }
+                  }}
+                >
                 <Button
                   aria-label="Select sort order"
                   className="flex aspect-square h-full shrink-0 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
@@ -1192,6 +1285,8 @@ const Debug = () => {
                         activeEnvironment,
                         activeProject,
                         activeWorkspace,
+                        isFilterMatch: matchedIds.has(item.doc._id),
+                        isAncestorOfFilterMatch: ancestorIdsOfMatches.has(item.doc._id),
                       }}
                     />
                   );
@@ -1426,6 +1521,8 @@ const CollectionGridListItem = ({
   activeEnvironment,
   activeProject,
   activeWorkspace,
+  isFilterMatch,
+  isAncestorOfFilterMatch,
 }: {
   label: string;
   item: Child;
@@ -1439,6 +1536,8 @@ const CollectionGridListItem = ({
   activeEnvironment: Environment;
   activeProject: Project;
   activeWorkspace: Workspace;
+  isFilterMatch?: boolean;
+  isAncestorOfFilterMatch?: boolean;
 }): React.ReactNode => {
   const [isEditable, setIsEditable] = useState(false);
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
@@ -1528,7 +1627,11 @@ const CollectionGridListItem = ({
         }}
         onDoubleClick={() => setIsEditable(true)}
         data-selected={isSelected}
-        className="relative flex h-(--line-height-xs) w-full items-center gap-2 overflow-hidden pr-2 pl-4 text-(--hl) outline-hidden transition-colors select-none group-hover:bg-(--hl-xs) group-focus:bg-(--hl-sm) data-[selected=true]:text-(--color-font)"
+        data-filter-match={isFilterMatch}
+        data-filter-ancestor={isAncestorOfFilterMatch}
+        className={`relative flex h-(--line-height-xs) w-full items-center gap-2 overflow-hidden pr-2 pl-4 text-(--hl) outline-hidden transition-colors select-none group-hover:bg-(--hl-xs) group-focus:bg-(--hl-sm) data-[selected=true]:text-(--color-font) ${
+          isFilterMatch ? 'bg-[rgba(var(--color-surprise-rgb),0.1)]' : ''
+        } ${isAncestorOfFilterMatch ? 'bg-[rgba(var(--color-notice-rgb),0.05)]' : ''}`}
         style={{
           paddingLeft: `${item.level + 1}rem`,
         }}
