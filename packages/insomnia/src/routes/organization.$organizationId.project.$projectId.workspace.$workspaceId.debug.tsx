@@ -811,6 +811,27 @@ const Debug = () => {
     getItemKey: index => visibleCollection[index].doc._id,
   });
 
+  const virtualItemByIndex = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof virtualizer.getVirtualItems>[0]>();
+    virtualizer.getVirtualItems().forEach(item => {
+      map.set(item.index, item);
+    });
+    return map;
+  }, [virtualizer, visibleCollection.length]);
+
+  useEffect(() => {
+    const selectedId = requestId || requestGroupId;
+    if (!selectedId) return;
+
+    const index = visibleCollection.findIndex(item => item.doc._id === selectedId);
+    if (index !== -1) {
+      virtualizer.scrollToIndex(index, {
+        align: 'auto',
+        behavior: 'smooth',
+      });
+    }
+  }, [requestId, requestGroupId, visibleCollection, virtualizer]);
+
   const [direction, setDirection] = useState<'horizontal' | 'vertical'>(
     settings.forceVerticalLayout ? 'vertical' : 'horizontal',
   );
@@ -1250,14 +1271,19 @@ const Debug = () => {
               <GridList
                 id="sidebar-request-gridlist"
                 style={{ height: virtualizer.getTotalSize() }}
-                items={virtualizer.getVirtualItems()}
+                items={visibleCollection}
                 className="relative"
                 aria-label="Request Collection"
                 key={sortOrder}
                 dragAndDropHooks={sortOrder === 'type-manual' ? collectionDragAndDrop.dragAndDropHooks : undefined}
               >
-                {virtualItem => {
-                  const item = visibleCollection[virtualItem.index];
+                {(item, index) => {
+                  const virtualItem = virtualItemByIndex.get(index);
+                  
+                  if (!virtualItem) {
+                    return null;
+                  }
+
                   let label = item.doc.name;
                   if (isRequest(item.doc)) {
                     label = `${getMethodShortHand(item.doc)} ${label}`;
