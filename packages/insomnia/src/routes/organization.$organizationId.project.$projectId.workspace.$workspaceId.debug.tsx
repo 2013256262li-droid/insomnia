@@ -1276,13 +1276,29 @@ const Debug = () => {
                 aria-label="Request Collection"
                 key={sortOrder}
                 dragAndDropHooks={sortOrder === 'type-manual' ? collectionDragAndDrop.dragAndDropHooks : undefined}
+                selectedKeys={requestId || requestGroupId ? [requestId || requestGroupId] : []}
+                selectionMode="single"
+                disallowEmptySelection={Boolean(requestId || requestGroupId)}
+                onSelectionChange={keys => {
+                  if (keys === 'all') return;
+                  const selectedId = Array.from(keys)[0]?.toString();
+                  if (selectedId && selectedId !== requestId && selectedId !== requestGroupId) {
+                    const selectedItem = visibleCollection.find(i => i.doc._id === selectedId);
+                    if (selectedItem) {
+                      const index = visibleCollection.findIndex(i => i.doc._id === selectedId);
+                      if (index !== -1) {
+                        virtualizer.scrollToIndex(index, {
+                          align: 'auto',
+                          behavior: 'smooth',
+                        });
+                      }
+                    }
+                  }
+                }}
               >
                 {(item, index) => {
                   const virtualItem = virtualItemByIndex.get(index);
-                  
-                  if (!virtualItem) {
-                    return null;
-                  }
+                  const isVisible = Boolean(virtualItem);
 
                   let label = item.doc.name;
                   if (isRequest(item.doc)) {
@@ -1299,8 +1315,9 @@ const Debug = () => {
                         label,
                         item,
                         style: {
-                          height: `${virtualItem.size}`,
-                          transform: `translateY(${virtualItem.start}px)`,
+                          height: isVisible ? `${virtualItem!.size}px` : '32px',
+                          transform: isVisible ? `translateY(${virtualItem!.start}px)` : undefined,
+                          display: isVisible ? 'block' : 'none',
                         },
                         organizationId,
                         projectId,
